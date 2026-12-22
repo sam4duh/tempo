@@ -110,7 +110,7 @@ class App(QWidget):
         s.mode, s.done, s.end, s.name, s.url, s.paused = "Focus", 0, None, "", None, None
         s.art_img, s.mini, s.task, s.body = QImage(), False, "", None
         s.net = QNetworkAccessManager(s); s.page = None
-        outer = QHBoxLayout(s); outer.setContentsMargins(0,0,0,0); outer.setSizeConstraint(QLayout.SetFixedSize)
+        outer = QHBoxLayout(s); outer.setContentsMargins(0,0,0,0); outer.setSizeConstraint(QLayout.SetNoConstraint)
         s.anim = QVariantAnimation(s); s.anim.valueChanged.connect(s.set_width)
         s.total = s.left = s.c["Focus (min)"]*60
         s.build()
@@ -194,7 +194,7 @@ class App(QWidget):
         s.vol.sliderReleased.connect(lambda: s.media("volume", str(s.vol.value()/100)))
         m.addWidget(s.vol); s.vol.setVisible(bool(c["Show volume bar"])); m.addStretch()
         for w in ((s.holder, card) if left else (card, s.holder)): row.addWidget(w)
-        card.setFixedWidth(420); s.body.setMinimumHeight(540); s.wanted = 0; s.set_width(0); s.apply_window(); s.panel()
+        card.setMinimumWidth(330); card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding); s.body.setMinimumSize(360, 440); s.body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding); s.wanted = 0; s.set_width(0); s.apply_window(); s.panel()
 
     def apply_window(s):
         s.setWindowOpacity(s.c["Opacity (%)"]/100)
@@ -302,8 +302,7 @@ class App(QWidget):
 
     def open_page(s, title):
         s.back()
-        size = s.size()
-        s.page = QWidget(); s.page.setFixedSize(size)
+        s.page = QWidget(); s.page.setMinimumSize(360, 400); s.page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         v = QVBoxLayout(s.page); v.setContentsMargins(20,16,20,16); v.setSpacing(12)
         head = QHBoxLayout(); v.addLayout(head)
         back = s.text_button("\u2190 Back", s.back); back.setToolTip("Esc"); head.addWidget(back)
