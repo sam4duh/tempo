@@ -194,7 +194,7 @@ class App(QWidget):
         s.vol.sliderReleased.connect(lambda: s.media("volume", str(s.vol.value()/100)))
         m.addWidget(s.vol); s.vol.setVisible(bool(c["Show volume bar"])); m.addStretch()
         for w in ((s.holder, card) if left else (card, s.holder)): row.addWidget(w)
-        card.setFixedWidth(330); s.wanted = 0; s.set_width(0); s.apply_window(); s.panel()
+        card.setFixedWidth(420); s.body.setMinimumHeight(540); s.wanted = 0; s.set_width(0); s.apply_window(); s.panel()
 
     def apply_window(s):
         s.setWindowOpacity(s.c["Opacity (%)"]/100)
@@ -302,14 +302,14 @@ class App(QWidget):
 
     def open_page(s, title):
         s.back()
-        size = s.body.sizeHint()
-        s.page = QWidget(); s.page.setFixedSize(max(size.width(),460), max(size.height(),440))
+        size = s.size()
+        s.page = QWidget(); s.page.setFixedSize(size)
         v = QVBoxLayout(s.page); v.setContentsMargins(20,16,20,16); v.setSpacing(12)
         head = QHBoxLayout(); v.addLayout(head)
         back = s.text_button("\u2190 Back", s.back); back.setToolTip("Esc"); head.addWidget(back)
         label = QLabel(title); label.setStyleSheet("font-size:15pt; font-weight:bold")
         head.addSpacing(8); head.addWidget(label); head.addStretch()
-        s.body.hide(); s.layout().addWidget(s.page)
+        s.layout().addWidget(s.page); s.page.show(); s.body.hide()
         return v
 
     def text_button(s, text, fn):
@@ -359,7 +359,7 @@ class App(QWidget):
         w.setAccessibleName(key); return w
 
     def settings(s, tab=0):
-        v = s.open_page("Settings"); s.page.setFixedHeight(max(s.page.height(),540))
+        v = s.open_page("Settings")
         tabs = QTabWidget(); v.addWidget(tabs)
         def page(name):
             area = QScrollArea(widgetResizable=True); inner = QWidget(); area.setWidget(inner)
