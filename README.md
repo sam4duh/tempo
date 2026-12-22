@@ -1,28 +1,18 @@
 # Tempo
 
-A Pomodoro timer for Linux with built-in music controls (MPRIS), made with Python and Qt.
+A Pomodoro timer with music controls for Linux, Windows and macOS.
 
 ![Tempo](screenshot.png)
 
-## Features
-- Focus and break timer with a progress ring, task label, daily goal and 7-day stats
-- Music panel with album art, seekbar, shuffle, repeat and optional volume
-- Color wheel, three themes, mini mode; settings save automatically
-
 ## Install
-Arch / CachyOS:
+    python3 install.py      # Windows: py install.py
 
-    bash install.sh
+Needs Python 3.10 or newer. Linux also needs `playerctl` for music (Debian/Ubuntu may need `python3-venv` and `libxcb-cursor0`).
 
-Other distros: install PySide6, playerctl and libnotify, then run the same command.
-To try it without installing: `python3 tempo.py`
+## Platform notes
+- Linux: any MPRIS player. The pinned pop-up uses XWayland.
+- Windows: the current system media session. Untested.
+- macOS: Spotify and Music, no repeat. Untested.
 
 ## Shortcuts
-Space start/pause · N skip · R reset · M music · S settings · C mini mode · Esc back
-
-## Uninstall
-
-    rm ~/.local/bin/tempo ~/.local/share/applications/tempo.desktop ~/.local/share/icons/tempo.png
-
-## Notes
-Shuffle and repeat are greyed out when a player does not support them.
+Space start/pause, N skip, R reset (twice for the whole cycle), P pop-up, M music, S settings, C mini, Esc back

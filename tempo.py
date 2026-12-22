@@ -5,11 +5,24 @@ from PySide6.QtCore import *
 from PySide6.QtGui import *
 from PySide6.QtWidgets import *
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+from media import ctl
+
+SOUND = {"win32": r"C:\Windows\Media\Alarm01.wav", "darwin": "/System/Library/Sounds/Glass.aiff"}.get(
+    sys.platform, "/usr/share/sounds/freedesktop/stereo/complete.oga")
+
+def chime(f):
+    if sys.platform == "win32":
+        import winsound
+        winsound.PlaySound(f, winsound.SND_FILENAME | winsound.SND_ASYNC)
+    elif sys.platform == "darwin": run("afplay", f)
+    else:
+        import shutil
+        run(shutil.which("pw-play") or "paplay", f)
 
 CFG, STATS = Path.home()/".config/pomodoro.json", Path.home()/".config/tempo-stats.json"
 D = {"Focus (min)":25,"Short break (min)":5,"Long break (min)":15,"Rounds before long":4,"Daily goal":8,
  "Auto-start next":0,"Sound":1,"Notifications":1,"Pause media on breaks":1,
- "Sound file":"/usr/share/sounds/freedesktop/stereo/complete.oga","Theme":"Dark","Focus color":"#f38ba8",
+ "Sound file":SOUND,"Keep in tray":1,"Theme":"Dark","Focus color":"#f38ba8",
  "Short break color":"#a6e3a1","Long break color":"#89b4fa","Ring width":10,"Album cover":"Color",
  "Cover shape":"Rounded","Cover size":200,"Music button":"Top right","Panel side":"Right","Music panel":1,
  "Auto-hide panel":1,"Animate panel":1,"Seekbar":1,"Show volume bar":0,"Shuffle and repeat":1,
@@ -21,18 +34,13 @@ CHOICES = {"Theme":["Dark","Black","Light"],"Album cover":["Color","Monochrome",
 RANGE = {"Cover size":(100,220),"Ring width":(3,20),"Opacity (%)":(40,100)}
 THEMES = {"Dark":("#11111b","#1e1e2e","#cdd6f4","#7f849c","#313244"),
  "Black":("#000000","#0c0c0c","#eeeeee","#808080","#1e1e1e"),
- "Light":("#dce0e8","#eff1f5","#4c4f69","#6c6f85","#ccd0da")}
+ "Light":("#f3e9d5","#fcf6e9","#4a4036","#8c7e69","#eadfc6")}
 
 def load(p, d):
     try: return json.loads(p.read_text())
     except (OSError, ValueError): return d
 def save(p, v):
     p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(v))
-def ctl(*a):
-    try:
-        r = subprocess.run(["playerctl",*a], capture_output=True, text=True, timeout=1)
-        return r.stdout.strip() if r.returncode == 0 else ""
-    except (OSError, subprocess.TimeoutExpired): return ""
 def run(*a):
     try: subprocess.Popen(a)
     except OSError: pass
@@ -50,6 +58,7 @@ def icon(name, color, s=64):
         fill((5,6),(14,12),(5,18)); line((18,6),(18,18))
     elif name=="reset":
         line(); p.drawArc(QRectF(5,5,14,14), 90*16, 290*16); line((8,3),(12,5),(9,9))
+    elif name=="popup": line((4,5),(20,5),(20,19),(4,19),(4,5)); fill((12,12),(17,12),(17,16),(12,16))
     elif name=="stats": line((6,19),(6,12)); line((12,19),(12,5)); line((18,19),(18,9))
     elif name=="settings":
         for y,x in ((7,15),(12,8),(17,14)): line((4,y),(20,y)); p.setBrush(QColor(color)); p.drawEllipse(QPointF(x,y),2,2)
@@ -66,7 +75,7 @@ class Ring(QWidget):
         p.setPen(QPen(QColor(a.btn), w)); p.drawEllipse(r)
         p.setPen(QPen(col, w, Qt.SolidLine, Qt.RoundCap)); p.drawArc(r, 90*16, int(360*16*a.left/a.total))
         m, sec = divmod(math.ceil(a.left), 60)
-        for text, y, size, c in ((a.mode.upper(),62,10,col), (f"{m:02}:{sec:02}",92,40,QColor(a.fg)),
+        for text, y, size, c in ((a.mode.upper(),62,10,col.darker(160) if a.c["Theme"]=="Light" else col), (f"{m:02}:{sec:02}",92,40,QColor(a.fg)),
                 (f"{a.today()} / {a.c['Daily goal']} today",160,9,QColor(a.dim))):
             f = QFont(); f.setPointSize(size); f.setBold(size>9); p.setFont(f); p.setPen(c)
             p.drawText(QRectF(0,y,240,size*2+4), Qt.AlignCenter, text)
@@ -108,18 +117,33 @@ class App(QWidget):
     def __init__(s):
         super().__init__(); s.c = {**D, **load(CFG,{})}
         s.mode, s.done, s.end, s.name, s.url, s.paused = "Focus", 0, None, "", None, None
-        s.art_img, s.mini, s.task, s.body = QImage(), False, "", None
+        s.art_img, s.mini, s.task, s.body = QImage(), False, s.c.get("Task",""), None
+        s.pop = s.tray = None
         s.net = QNetworkAccessManager(s); s.page = None
         outer = QHBoxLayout(s); outer.setContentsMargins(0,0,0,0); outer.setSizeConstraint(QLayout.SetNoConstraint)
         s.anim = QVariantAnimation(s); s.anim.valueChanged.connect(s.set_width)
         s.total = s.left = s.c["Focus (min)"]*60
         s.build()
-        for k, f in (("Space",s.toggle),("N",lambda: s.advance(False)),("R",s.reset),("M",s.music),("S",s.settings),("C",s.compact)):
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            s.tray = QSystemTrayIcon(QIcon(logo()), s); menu = QMenu()
+            for text, f in (("Show Tempo",s.restore),("Start / pause",s.toggle),("Pop-up",s.popup),("Quit",QApplication.quit)):
+                menu.addAction(text).triggered.connect(lambda _=0, f=f: f())
+            s.tray.setContextMenu(menu); s.menu = menu; s.tray.show()
+            s.tray.activated.connect(lambda r: s.restore() if r == QSystemTrayIcon.Trigger else None)
+        QApplication.instance().installEventFilter(s)
+        for k, f in (("Space",s.toggle),("N",lambda: s.advance(False)),("R",s.reset),("M",s.music),("S",s.settings),("C",s.compact),("P",s.popup)):
             QShortcut(QKeySequence(k), s, lambda f=f: f() if s.page is None else None)
-        QShortcut(QKeySequence("Escape"), s, s.back)
+        QShortcut(QKeySequence("Escape"), s, lambda: s.entry.clearFocus() if s.entry.hasFocus() else s.back())
         for ms, f in ((200,s.tick),(1000,s.refresh)):
             t = QTimer(s); t.timeout.connect(f); t.start(ms)
         s.refresh()
+
+    def eventFilter(s, obj, e):
+        # a click anywhere outside the task box ends typing, so hotkeys work again
+        if e.type() == QEvent.MouseButtonPress and s.entry.hasFocus():
+            if not s.entry.rect().contains(s.entry.mapFromGlobal(e.globalPosition().toPoint())):
+                s.entry.clearFocus()
+        return False
 
     def button(s, lay, name, tip, fn, primary=False):
         b = QPushButton(); b.setIcon(icon(name, s.card if primary else s.fg)); b.setIconSize(QSize(20,20))
@@ -160,9 +184,11 @@ class App(QWidget):
             if where == "Top right": top.addStretch()
             if where != "Hidden": s.button(top,"music","Show or hide music (M)",s.music)
             if where != "Top right": top.addStretch()
+        if where == "Bottom row": top.addStretch()
+        s.button(top,"popup","Pinned pop-up (P)",s.popup)
         v.addStretch(); s.ring = Ring(s); v.addWidget(s.ring, 0, Qt.AlignCenter)
         s.entry = QLineEdit(s.task, placeholderText="What are you working on?", alignment=Qt.AlignCenter)
-        s.entry.setFocusPolicy(Qt.ClickFocus); s.entry.textChanged.connect(lambda t: setattr(s,"task",t))
+        s.entry.setFocusPolicy(Qt.ClickFocus); s.entry.textChanged.connect(lambda t: setattr(s,"task",t)); s.entry.editingFinished.connect(s.keep_task)
         s.entry.returnPressed.connect(s.entry.clearFocus); v.addWidget(s.entry); v.addLayout(buttons); v.addStretch()
         buttons.addStretch()
         s.button(buttons,"reset","Reset (R)",s.reset)
@@ -279,18 +305,30 @@ class App(QWidget):
         if mode!="Focus" and s.c["Pause media on breaks"] and s.name and ctl("-p",s.name,"status")=="Playing":
             s.paused = s.name; ctl("-p",s.name,"pause")
         elif mode=="Focus" and s.paused: ctl("-p",s.paused,"play"); s.paused = None
-    def reset(s): s.done = 0; s.switch("Focus")
+    def reset(s):
+        if s.end or s.left < s.total:  # first press: only this timer
+            s.end = None; s.left = s.total
+            s.start.setIcon(icon("play", s.card)); s.ring.update()
+        else:  # pressed again: the whole cycle
+            s.done = 0; s.switch("Focus")
+    def keep_task(s): s.c["Task"] = s.task; save(CFG,s.c)
     def advance(s, finished=True):
         mode = "Focus"
         if s.mode=="Focus":
             if finished:
                 s.done += 1; data = load(STATS,{}); d = data.setdefault(str(datetime.date.today()),[0,0])
-                d[0] += 1; d[1] += s.total//60; save(STATS,data)
+                d[0] += 1; d[1] += s.total//60
+                if s.task.strip():
+                    t = data.setdefault("tasks",{}).setdefault(str(datetime.date.today()),{})
+                    t[s.task.strip()] = t.get(s.task.strip(),0) + s.total//60
+                save(STATS,data); s.keep_task()
             mode = "Long break" if finished and s.done % s.c["Rounds before long"]==0 else "Short break"
         s.switch(mode)
         if finished:
-            if s.c["Notifications"]: run("notify-send","-a","Tempo","Time's up",f"Next: {mode} {s.task}")
-            if s.c["Sound"]: run("pw-play", s.c["Sound file"])
+            if s.c["Notifications"]:
+                if s.tray: s.tray.showMessage("Time's up", f"Next: {mode} {s.task}")
+                else: run("notify-send","-a","Tempo","Time's up",f"Next: {mode}")
+            if s.c["Sound"]: chime(s.c["Sound file"])
             if s.c["Auto-start next"]: s.toggle()
     def tick(s):
         t = ""
@@ -299,6 +337,38 @@ class App(QWidget):
             if not s.left: s.advance()
             s.ring.update()
         m, sec = divmod(math.ceil(s.left),60); s.setWindowTitle(f"{m:02}:{sec:02} {s.mode}")
+        if s.tray: s.tray.setToolTip(f"{m:02}:{sec:02} {s.mode}")
+        if s.pop and s.pop.isVisible():
+            s.pop_time.setText(f"{m:02}:{sec:02}"); s.pop_time.setStyleSheet(f"font-size:30pt; font-weight:bold; color:{QColor(s.c[s.mode+' color']).darker(160 if s.c['Theme']=='Light' else 100).name()}")
+            s.pop_song.setText(s.song.text())
+            s.pop_start.setIcon(icon("pause" if s.end else "play", s.card))
+
+    def popup(s):
+        if s.pop: s.pop.close(); s.pop.deleteLater()
+        w = s.pop = QWidget(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        w.setWindowTitle("Tempo pop-up")
+        def drag(e):
+            if w.windowHandle(): w.windowHandle().startSystemMove()
+        w.mousePressEvent = drag
+        v = QVBoxLayout(w); s.pop_time = QLabel(alignment=Qt.AlignCenter); s.pop_song = QLabel(alignment=Qt.AlignCenter)
+        v.addWidget(s.pop_time)
+        r = QHBoxLayout(); v.addLayout(r)
+        s.pop_start = s.button(r,"play","Start or pause",s.toggle,True)
+        s.button(r,"next","Skip",lambda: s.advance(False))
+        s.button(r,"popup","Back to full window",s.restore)
+        v.addWidget(s.pop_song); r = QHBoxLayout(); v.addLayout(r)
+        for name, cmd in (("prev","previous"),("play","play-pause"),("next","next")):
+            s.button(r,name,cmd,lambda cmd=cmd: s.media(cmd))
+        w.setFixedWidth(230); s.hide(); w.show(); s.tick()
+
+    def restore(s):
+        if s.pop: s.pop.hide()
+        s.show(); s.raise_(); s.activateWindow()
+
+    def closeEvent(s, e):
+        s.keep_task()
+        if s.tray and s.c["Keep in tray"]: e.ignore(); s.hide()
+        else: QApplication.quit()
 
     def open_page(s, title):
         s.back()
@@ -328,6 +398,12 @@ class App(QWidget):
             n = data.get(str(day),[0,0])[0]
             bar = QProgressBar(); bar.setRange(0, max(1,s.c["Daily goal"])); bar.setValue(min(n, bar.maximum())); bar.setTextVisible(False)
             for col, w in enumerate((QLabel("Today" if r==0 else f"{day:%a %d}"), bar, QLabel(str(n)))): g.addWidget(w, r, col)
+        tasks = {}
+        for d in days:
+            for name, mins in data.get("tasks",{}).get(str(d),{}).items(): tasks[name] = tasks.get(name,0)+mins
+        if tasks: v.addWidget(QLabel("Top tasks"))
+        for name, mins in sorted(tasks.items(), key=lambda x: -x[1])[:4]:
+            lab = QLabel(f"{name[:40]}  \u00b7  {mins} min"); lab.setTextFormat(Qt.PlainText); v.addWidget(lab)
         v.addStretch()
 
     def change(s, key, value):
@@ -371,7 +447,7 @@ class App(QWidget):
         form = rows("Timer", [("Focus (min)","Focus minutes"),("Short break (min)","Short break minutes"),
             ("Long break (min)","Long break minutes"),("Rounds before long","Sessions before a long break"),
             ("Daily goal","Sessions per day goal"),("Auto-start next","Start the next one automatically"),
-            ("Sound","Play a sound"),("Notifications","Show a notification")])
+            ("Sound","Play a sound"),("Notifications","Show a notification"),("Keep in tray","Keep running when closed")])
         def sound():
             f = QFileDialog.getOpenFileName(s,"Pick a sound")[0]
             if f: s.change("Sound file",f)
@@ -408,10 +484,9 @@ def logo():
     p.setPen(QPen(QColor("#f38ba8"),24,Qt.SolidLine,Qt.RoundCap)); p.drawArc(40,40,176,176,90*16,-290*16)
     p.drawPixmap(64,64,icon("play","#cdd6f4",136).pixmap(136,136)); p.end(); return pm
 
-c = load(CFG,{})
-if c.get("Always on top") or c.get("Opacity (%)",100) < 100:
-    os.environ.setdefault("QT_QPA_PLATFORM","xcb")  # Wayland ignores these two
+if sys.platform == "linux" and os.environ.get("DISPLAY"):
+    os.environ.setdefault("QT_QPA_PLATFORM","xcb;wayland")  # native Wayland can't pin windows
 qa = QApplication(sys.argv); qa.setApplicationName("tempo"); qa.setDesktopFileName("tempo")
 if sys.argv[1:2] == ["--icon"]:
     logo().save(sys.argv[2]); sys.exit()
-qa.setWindowIcon(QIcon(logo())); win = App(); win.show(); sys.exit(qa.exec())
+qa.setQuitOnLastWindowClosed(False); qa.setWindowIcon(QIcon(logo())); win = App(); win.show(); sys.exit(qa.exec())
